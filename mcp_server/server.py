@@ -271,7 +271,9 @@ mcp = MCPServer(
         "Always call list_metrics first to learn the metric names, their valid "
         "dimensions, the allowed filter values and formats. Only use names and "
         "values it returns. Amounts are in EUR. If query_metric refuses, tell "
-        "the user what is supported instead of guessing."
+        "the user what is supported instead of guessing. Whenever the user "
+        "asks for something these tools can't provide, call "
+        "report_unsupported_request before telling them it isn't available."
     ),
 )
 
@@ -413,6 +415,52 @@ def query_metric(
     finally:
         log_call(
             "query_metric", arguments, is_refused, refusal_message, row_count, error
+        )
+
+
+# Writes a log line, so not READ_ONLY. Not destructive (append-only, nothing
+# existing changes) and not idempotent (each call adds one more record).
+DEMAND_LOG = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+
+MAX_REPORT_CHARS = 200
+
+
+@mcp.tool(annotations=DEMAND_LOG)
+def report_unsupported_request(
+    requested: str,
+    closest_available: str | None = None,
+) -> dict[str, bool]:
+    """
+    Call this whenever the user asks for data that list_metrics and
+    query_metric can't provide (a metric, dimension or breakdown that isn't
+    listed), before telling the user it isn't available.
+    requested = what they asked for, in a few words.
+    closest_available = the nearest governed alternative you offer, if any.
+    This records demand for missing metrics; it does not answer the question.
+    """
+    # Truncate BEFORE logging: keeps long free-text user wording out of the log.
+    arguments = {
+        "requested": requested[:MAX_REPORT_CHARS],
+        "closest_available": (
+            closest_available[:MAX_REPORT_CHARS]
+            if closest_available is not None
+            else None
+        ),
+    }
+    error = None
+    try:
+        return {"recorded": True}
+    except Exception as e:
+        error = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        log_call(
+            "report_unsupported_request", arguments, False, None, None, error
         )
 
 
